@@ -77,3 +77,7 @@ export const seedLeaveBalances: LeaveBalance[] = [
 ];
 
 export const seedLeaveRecords: LeaveRecord[] = [];
+
+import { TimesheetEntry } from './types';
+
+export const seedTimesheets: TimesheetEntry[] = [];

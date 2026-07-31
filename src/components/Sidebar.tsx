@@ -11,6 +11,7 @@ const navItems = [
   { href: '/deliverables', label: 'Deliverables', icon: '◻' },
   { href: '/calendar', label: 'Calendar', icon: '◫' },
   { href: '/leave', label: 'Leave', icon: '◑' },
+  { href: '/timesheet', label: 'Timesheet', icon: '◧' },
   { href: '/connections', label: 'Connections', icon: '◎' },
   { href: '/cpd', label: 'CPD log', icon: '◇' },
 ];

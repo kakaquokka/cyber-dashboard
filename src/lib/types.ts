@@ -93,3 +93,12 @@ export interface LeaveRecord {
   days: number;
   notes?: string;
 }
+
+
+export interface TimesheetEntry {
+  id: string;
+  jobId: string;
+  engagementId: string;
+  assignedHours: number;
+  filledDays: number;
+}

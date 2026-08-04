@@ -9,6 +9,7 @@ const navItems = [
   { href: '/deliverables', label: 'Deliverables' },
   { href: '/calendar', label: 'Calendar' },
   { href: '/leave', label: 'Leave' },
+  { href: '/timesheet', label: 'Timesheet' },
   { href: '/connections', label: 'Connections' },
   { href: '/cpd', label: 'CPD' },
 ];

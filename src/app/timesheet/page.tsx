@@ -243,7 +243,7 @@ export default function TimesheetPage() {
                   min={0}
                   step={0.5}
                   className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200"
-                  placeholder="e.g. 343"
+                  placeholder="e.g. 300"
                   value={form.assignedHours || ''}
                   onChange={e => setForm(f => ({ ...f, assignedHours: Number(e.target.value) }))}
                 />

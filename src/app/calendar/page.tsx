@@ -43,12 +43,23 @@ function CalendarContent() {
   const [form, setForm] = useState<Omit<CalendarEvent, 'id'>>(emptyForm);
   const [editForm, setEditForm] = useState<Omit<CalendarEvent, 'id'>>(emptyForm);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
+  const [holidays, setHolidays] = useState<{ date: string; name: string }[]>([]);
 
   useEffect(() => {
     loadData('events', seedEvents).then(setCalEvents);
     loadData('deliverables', seedDeliverables).then(setDeliverables);
     loadData('engagements', seedEngagements).then(setEngagements);
     loadData('leave_records', seedLeaveRecords).then(setLeaveRecords);
+  }, []);
+
+  useEffect(() => {
+  const year = new Date().getFullYear();
+  fetch(`https://date.nager.at/api/v3/PublicHolidays/${year}/HK`)
+    .then(r => r.json())
+    .then((data: { date: string; localName: string; name: string }[]) => {
+      setHolidays(data.map(h => ({ date: h.date, name: h.localName || h.name })));
+    })
+    .catch(() => {});
   }, []);
 
   const days = eachDayOfInterval({ start: startOfMonth(currentMonth), end: endOfMonth(currentMonth) });
@@ -59,7 +70,8 @@ function CalendarContent() {
     const dayEvents = calEvents.filter(e => e.date === dateStr);
     const dayDels = deliverables.filter(d => d.dueDate === dateStr && !d.done);
     const dayLeave = leaveRecords.filter(r => r.startDate <= dateStr && r.endDate >= dateStr);
-    return { dayEvents, dayDels, dayLeave };
+    const dayHolidays = holidays.filter(h => h.date === dateStr);
+    return { dayEvents, dayDels, dayLeave, dayHolidays };
   }
 
   function formatDateInput(value: string): string {
@@ -163,10 +175,11 @@ function CalendarContent() {
                   {format(day, 'd')}
                 </span>
                 {(() => {
-                  const { dayEvents: de, dayDels: dd, dayLeave: dl } = itemsForDay(day);
-                  const has = de.length > 0 || dd.length > 0 || dl.length > 0;
+                  const { dayEvents: de, dayDels: dd, dayLeave: dl, dayHolidays: dh } = itemsForDay(day);
+                  const has = de.length > 0 || dd.length > 0 || dl.length > 0 || dh.length > 0;
                   return has ? (
                     <div className="flex gap-0.5">
+                      {dh.length > 0 && <span className="w-1 h-1 rounded-full bg-orange-400" />}
                       {de.length > 0 && <span className="w-1 h-1 rounded-full bg-blue-400" />}
                       {dd.length > 0 && <span className="w-1 h-1 rounded-full bg-red-400" />}
                       {dl.length > 0 && <span className="w-1 h-1 rounded-full bg-green-400" />}
@@ -180,7 +193,8 @@ function CalendarContent() {
       </div>
 
       {/* Legend */}
-      <div className="flex gap-4 mb-4 text-xs text-gray-400">
+      <div className="flex flex-wrap gap-4 mb-4 text-xs text-gray-400">
+        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-orange-400 inline-block" />Public holiday</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-400 inline-block" />Meeting / event</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-400 inline-block" />Deliverable due</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-green-400 inline-block" />Leave</span>
@@ -196,6 +210,22 @@ function CalendarContent() {
           {selEvents.length === 0 && selDels.length === 0 && (
             <p className="text-sm text-gray-400">Nothing scheduled. <button onClick={() => { setForm({ ...emptyForm, date: format(selectedDay, 'yyyy-MM-dd') }); setShowModal(true); }} className="text-blue-500 hover:underline">Add an event.</button></p>
           )}
+
+          {(() => {
+            const { dayHolidays } = itemsForDay(selectedDay);
+            if (dayHolidays.length === 0) return null;
+            return (
+              <div className="mb-3">
+                <div className="text-xs text-gray-400 uppercase tracking-wider mb-2">Public holiday</div>
+                {dayHolidays.map((h, i) => (
+                  <div key={i} className="flex items-center gap-2 py-1.5 text-sm">
+                    <span className="w-2 h-2 rounded-full bg-orange-400 shrink-0" />
+                    <span className="text-gray-800">{h.name}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           {selDels.length > 0 && (
             <div className="mb-3">

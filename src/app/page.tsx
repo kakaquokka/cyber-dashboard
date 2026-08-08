@@ -45,6 +45,8 @@ export default function OverviewPage() {
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [taskForm, setTaskForm] = useState({ title: '', priority: 'medium' as Task['priority'], dueDate: '', engagementId: '' });
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
+  const [holidays, setHolidays] = useState<{ date: string; name: string }[]>([]);
+
 
   useEffect(() => {
     loadData('engagements', seedEngagements).then(setEngagements);
@@ -52,6 +54,12 @@ export default function OverviewPage() {
     loadData('deliverables', seedDeliverables).then(setDeliverables);
     loadData('events', seedEvents).then(setCalEvents);
     loadData('leave_records', seedLeaveRecords).then(setLeaveRecords);
+    fetch(`https://date.nager.at/api/v3/PublicHolidays/${new Date().getFullYear()}/HK`)
+      .then(r => r.json())
+      .then((data: { date: string; localName: string; name: string }[]) => {
+        setHolidays(data.map(h => ({ date: h.date, name: h.localName || h.name })));
+      })
+      .catch(() => {});
   }, []);
 
   const activeEngagements = engagements.filter(e => e.phase !== 'closed' && e.phase !== 'partnership');
@@ -218,7 +226,8 @@ export default function OverviewPage() {
                       r.startDate <= dateStr && r.endDate >= dateStr;
                   } catch { return false; }
                 });
-                const hasItems = dayEvts.length > 0 || dayDels.length > 0 || dayLeave.length > 0;
+                const dayHolidays = holidays.filter(h => h.date === dateStr);
+                const hasItems = dayEvts.length > 0 || dayDels.length > 0 || dayLeave.length > 0 || dayHolidays.length > 0;
                 const todayFlag = isToday(day);
 
                 return (
@@ -240,6 +249,7 @@ export default function OverviewPage() {
                         {format(day, 'd')}
                       </span>
                       <div className="flex gap-0.5 mt-1 h-1.5">
+                        {dayHolidays.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />}
                         {dayEvts.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />}
                         {dayDels.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-red-400" />}
                         {dayLeave.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-green-400" />}
@@ -251,6 +261,12 @@ export default function OverviewPage() {
                       <div className={`hidden md:block absolute z-50 w-52 pointer-events-auto opacity-0 group-hover:opacity-100 transition-opacity duration-150 left-1/2 -translate-x-1/2 ${i < 7 ? 'bottom-full mb-2' : 'top-full mt-2'}`}>
                         <div className="bg-gray-900 text-white rounded-xl p-3 shadow-xl text-xs relative">
                           <div className="font-medium text-gray-300 mb-2">{format(day, 'EEE, d MMM')}</div>
+                          {dayHolidays.map((h, i) => (
+                            <div key={i} className="flex items-start gap-1.5 mb-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0 mt-1" />
+                              <div className="text-orange-300">{h.name}</div>
+                            </div>
+                          ))}
                           {dayEvts.map(e => (
                             <a key={e.id} href={`/calendar?date=${e.date}`} className="flex items-start gap-1.5 mb-1.5 hover:opacity-70 transition-opacity pointer-events-auto">
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0 mt-1" />
@@ -306,11 +322,12 @@ export default function OverviewPage() {
         const dayEvts = calEvents.filter(e => e.date === dateStr);
         const dayDels = deliverables.filter(d => !d.done && d.dueDate === dateStr);
         const dayLeave = (leaveRecords || []).filter(r => {
-                  try {
-                    return r.startDate?.length === 10 && r.endDate?.length === 10 &&
-                      r.startDate <= dateStr && r.endDate >= dateStr;
-                  } catch { return false; }
-                });
+          try {
+            return r.startDate?.length === 10 && r.endDate?.length === 10 &&
+              r.startDate <= dateStr && r.endDate >= dateStr;
+          } catch { return false; }
+        });
+        const dayHolidays = (holidays || []).filter(h => h.date === dateStr);
         return (
           <div className="md:hidden fixed inset-0 bg-black/40 flex items-end justify-center z-50" onClick={() => setMiniCalPopup(null)}>
             <div className="bg-white rounded-t-2xl p-5 w-full shadow-xl max-h-[60vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
@@ -319,6 +336,15 @@ export default function OverviewPage() {
                 <button onClick={() => setMiniCalPopup(null)} className="text-gray-400 hover:text-gray-600">✕</button>
               </div>
               <div className="space-y-3">
+                {dayHolidays.map((h, i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <span className="w-2 h-2 rounded-full bg-orange-400 shrink-0 mt-1" />
+                    <div>
+                      <div className="text-sm font-medium text-gray-800">{h.name}</div>
+                      <div className="text-xs text-gray-400 mt-0.5">Public holiday</div>
+                    </div>
+                  </div>
+                ))}
                 {dayEvts.map(e => (
                   <a key={e.id} href={`/calendar?date=${dateStr}`} className="flex items-start gap-3 hover:bg-gray-50 rounded-lg p-1 -mx-1 transition-colors">
                     <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1" />
@@ -356,10 +382,11 @@ export default function OverviewPage() {
       })()}
 
       {/* Legend */}
-      <div className="flex gap-4 mb-4 text-xs text-gray-400">
-        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-400 inline-block" />Meeting / event</span>
-        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-400 inline-block" />Deliverable due</span>
-        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-green-400 inline-block" />Leave</span>
+      <div className="flex gap-4 mt-3 pt-3 border-t border-gray-50">
+        <span className="flex items-center gap-1.5 text-xs text-gray-400"><span className="w-2 h-2 rounded-full bg-orange-400 inline-block" />Holiday</span>
+        <span className="flex items-center gap-1.5 text-xs text-gray-400"><span className="w-2 h-2 rounded-full bg-blue-400 inline-block" />Event</span>
+        <span className="flex items-center gap-1.5 text-xs text-gray-400"><span className="w-2 h-2 rounded-full bg-red-400 inline-block" />Deliverable</span>
+        <span className="flex items-center gap-1.5 text-xs text-gray-400"><span className="w-2 h-2 rounded-full bg-green-400 inline-block" />Leave</span>
       </div>
 
       {/* Metric cards */}

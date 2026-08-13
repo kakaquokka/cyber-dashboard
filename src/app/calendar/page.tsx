@@ -25,6 +25,13 @@ const emptyForm: Omit<CalendarEvent, 'id'> = {
   meetingApp: 'Teams', meetingLink: '', location: '', notes: '', engagementId: '',
 };
 
+function formatDateInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 4) return digits;
+  if (digits.length <= 6) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+}
+
 function CalendarContent() {
   const [calEvents, setCalEvents] = useState<CalendarEvent[]>([]);
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
@@ -44,6 +51,8 @@ function CalendarContent() {
   const [editForm, setEditForm] = useState<Omit<CalendarEvent, 'id'>>(emptyForm);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [holidays, setHolidays] = useState<{ date: string; name: string }[]>([]);
+  const [copyingEvent, setCopyingEvent] = useState<CalendarEvent | null>(null);
+  const [copyDate, setCopyDate] = useState('');
 
   useEffect(() => {
     loadData('events', seedEvents).then(setCalEvents);
@@ -124,6 +133,22 @@ function CalendarContent() {
     }
 
   const { dayEvents: selEvents, dayDels: selDels } = selectedDayItems();
+
+  async function saveCopy() {
+    if (!copyingEvent || copyDate.length !== 10) return;
+    const newEvt: CalendarEvent = {
+      ...copyingEvent,
+      id: `evt-${Date.now()}`,
+      date: copyDate,
+    };
+    await saveItem('events', newEvt);
+    setCalEvents(prev =>
+      [...prev, newEvt].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+    );
+    setCopyingEvent(null);
+    setCopyDate('');
+    setShowDetail(null);
+  }
 
   return (
     <div className="p-4 md:p-8 max-w-4xl">
@@ -338,6 +363,12 @@ function CalendarContent() {
             <div className="flex justify-between mt-6">
               <button onClick={() => removeEvent(showDetail.id)} className="text-xs text-red-400 hover:text-red-600 px-3 py-1.5 rounded hover:bg-red-50 transition-colors">Remove</button>
               <div className="flex gap-2">
+                <button
+                  onClick={() => { setCopyingEvent(showDetail); setCopyDate(''); }}
+                  className="text-sm text-gray-500 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors"
+                >
+                  Copy
+                </button>
                 <button onClick={() => { setEditForm({ title: showDetail.title, date: showDetail.date, time: showDetail.time, endTime: showDetail.endTime || '', mode: showDetail.mode, meetingApp: showDetail.meetingApp || 'Teams', meetingLink: showDetail.meetingLink || '', location: showDetail.location || '', notes: showDetail.notes || '', engagementId: showDetail.engagementId || '' }); setEditingEvent(showDetail); setShowDetail(null); }} className="text-sm text-gray-500 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors">Edit</button>
                 <button onClick={() => setShowDetail(null)} className="text-sm text-gray-500 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors">Close</button>
               </div>
@@ -539,6 +570,47 @@ function CalendarContent() {
             </div>
         </div>
         )}
+
+      {/* Copy event modal */}
+      {copyingEvent && (
+        <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl p-5 w-full sm:max-w-sm shadow-xl">
+            <h2 className="text-base font-semibold text-gray-900 mb-1">Copy event</h2>
+            <p className="text-xs text-gray-400 mb-5">
+              Copying <span className="font-medium text-gray-600">"{copyingEvent.title}"</span> at {copyingEvent.time} to a new date.
+            </p>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">New date</label>
+                <input
+                  type="text"
+                  placeholder="YYYY-MM-DD"
+                  maxLength={10}
+                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200"
+                  value={copyDate}
+                  onChange={e => setCopyDate(formatDateInput(e.target.value))}
+                />
+              </div>
+              {copyDate.length === 10 && (
+                <div className="bg-gray-50 rounded-lg px-3 py-2 text-xs text-gray-500">
+                  Will create a copy on {copyDate} at {copyingEvent.time}
+                  {copyingEvent.endTime ? ` – ${copyingEvent.endTime}` : ''}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-3 mt-6">
+              <button onClick={() => { setCopyingEvent(null); setCopyDate(''); }} className="text-sm text-gray-500 px-4 py-2 rounded-lg hover:bg-gray-50">Cancel</button>
+              <button
+                onClick={saveCopy}
+                disabled={copyDate.length !== 10}
+                className={`text-sm px-4 py-2 rounded-lg transition-colors ${copyDate.length === 10 ? 'bg-gray-900 text-white hover:bg-gray-700' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}
+              >
+                Copy event
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

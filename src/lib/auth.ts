@@ -1,20 +1,15 @@
-export const PASSWORD_KEY = 'dashboard_authed';
+import { supabase } from './supabase';
 
-export function isAuthed(): boolean {
-  if (typeof window === 'undefined') return false;
-  return sessionStorage.getItem(PASSWORD_KEY) === 'true';
+export async function isAuthed(): Promise<boolean> {
+  const { data } = await supabase.auth.getSession();
+  return !!data.session;
 }
 
-export function login(password: string): boolean {
-  const correct = process.env.NEXT_PUBLIC_DASHBOARD_PASSWORD;
-  if (!correct) return false;
-  if (password === correct) {
-    sessionStorage.setItem(PASSWORD_KEY, 'true');
-    return true;
-  }
-  return false;
+export async function login(email: string, password: string): Promise<boolean> {
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  return !error;
 }
 
-export function logout(): void {
-  sessionStorage.removeItem(PASSWORD_KEY);
+export async function logout(): Promise<void> {
+  await supabase.auth.signOut();
 }

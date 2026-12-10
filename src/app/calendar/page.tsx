@@ -10,6 +10,7 @@ import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay,
          isToday, getDay, addMonths, subMonths } from 'date-fns';
 import { LeaveRecord } from '@/lib/types';
 import { seedLeaveRecords } from '@/lib/seeds';
+import { loadHkHolidays } from '@/lib/holidays';
 
 const leaveColors: Record<string, string> = {
   AL: 'bg-blue-100 text-blue-800',
@@ -62,13 +63,7 @@ function CalendarContent() {
   }, []);
 
   useEffect(() => {
-  const year = new Date().getFullYear();
-  fetch(`https://date.nager.at/api/v3/PublicHolidays/${year}/HK`)
-    .then(r => r.json())
-    .then((data: { date: string; localName: string; name: string }[]) => {
-      setHolidays(data.map(h => ({ date: h.date, name: h.localName || h.name })));
-    })
-    .catch(() => {});
+    loadHkHolidays().then(setHolidays);
   }, []);
 
   const days = eachDayOfInterval({ start: startOfMonth(currentMonth), end: endOfMonth(currentMonth) });

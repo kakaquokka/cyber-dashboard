@@ -25,11 +25,14 @@ export interface Connection {
   email?: string;
   companyPhone?: string;
   mobilePhone?: string;
-  company: string;
+  company: string;           // company where you knew them
   type: ConnectionType;
   clientStatus?: ClientStatus;
   colleagueStatus?: ColleagueStatus;
-  engagementId?: string;
+  hasLeft?: boolean;         // true = no longer at `company`
+  newCompany?: string;       // empty = unknown
+  newRole?: string;
+  notes?: string;
 }
 
 export interface Task {

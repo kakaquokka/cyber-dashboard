@@ -26,11 +26,24 @@ const defaultBarColor = 'bg-purple-400';
 function leaveColor(type: string) { return leaveColors[type] || defaultColor; }
 function leaveBar(type: string) { return leaveBarColors[type] || defaultBarColor; }
 
+function leaveFullName(type: string) {
+  if (type === 'AL') return 'Annual Leave';
+  if (type === 'BL') return 'Birthday Leave';
+  if (type === 'NPL') return 'No-paid Leave';
+  if (type === 'CL') return 'Compensatory Leave';
+  return type;
+}
+
 function formatDateInput(value: string): string {
   const digits = value.replace(/\D/g, '').slice(0, 8);
   if (digits.length <= 4) return digits;
   if (digits.length <= 6) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
   return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+}
+
+// Year a leave record belongs to (by its start date)
+function yearOf(dateStr: string): number {
+  return Number((dateStr || '').slice(0, 4)) || 0;
 }
 
 const currentYear = new Date().getFullYear();
@@ -46,20 +59,15 @@ const emptyBalance: Omit<LeaveBalance, 'id' | 'used'> = {
 export default function LeavePage() {
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
   const [records, setRecords] = useState<LeaveRecord[]>([]);
+  const [selectedYear, setSelectedYear] = useState(currentYear);
 
-  // Modals
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [showBalanceModal, setShowBalanceModal] = useState(false);
-
-  // Editing
   const [editingRecord, setEditingRecord] = useState<LeaveRecord | null>(null);
   const [editingBalance, setEditingBalance] = useState<LeaveBalance | null>(null);
-
-  // Forms
   const [recordForm, setRecordForm] = useState<Omit<LeaveRecord, 'id'>>(emptyRecord);
   const [balanceForm, setBalanceForm] = useState<Omit<LeaveBalance, 'id' | 'used'>>(emptyBalance);
 
-  // Custom type state
   const [recordCustomType, setRecordCustomType] = useState('');
   const [showRecordCustomType, setShowRecordCustomType] = useState(false);
   const [balanceCustomType, setBalanceCustomType] = useState('');
@@ -70,19 +78,46 @@ export default function LeavePage() {
     loadData('leave_records', seedLeaveRecords).then(setRecords);
   }, []);
 
-  // Compute used days per type from records
-  function usedDays(type: string) {
-    return records.filter(r => r.type === type).reduce((s, r) => s + r.days, 0);
+  // ---------- calculations ----------
+
+  // Days taken of one leave type in one year
+  function usedIn(type: string, year: number) {
+    return records
+      .filter(r => r.type === type && yearOf(r.startDate) === year)
+      .reduce((s, r) => s + r.days, 0);
   }
 
-  // All types available across balances
-  const allTypes = [...new Set([...coreLeaveTypes, ...balances.map(b => b.type)])];
+  // Only CL carries over: (all CL earned in earlier years) - (all CL taken in earlier years)
+  function carriedForward(type: string, year: number) {
+    if (type !== 'CL') return 0;
+    const earned = balances
+      .filter(b => b.type === 'CL' && b.year < year)
+      .reduce((s, b) => s + b.entitled, 0);
+    const taken = records
+      .filter(r => r.type === 'CL' && yearOf(r.startDate) > 0 && yearOf(r.startDate) < year)
+      .reduce((s, r) => s + r.days, 0);
+    return earned - taken;
+  }
 
-  // Auto-calculate days from dates
+  const years = Array.from(new Set([
+    currentYear,
+    currentYear + 1,
+    ...balances.map(b => b.year),
+    ...records.map(r => yearOf(r.startDate)).filter(y => y > 2000),
+  ])).sort((a, b) => a - b);
+
+  const yearBalances = balances.filter(b => b.year === selectedYear);
+  const yearRecords = records
+    .filter(r => yearOf(r.startDate) === selectedYear)
+    .sort((a, b) => b.startDate.localeCompare(a.startDate));
+
+  const allTypes = Array.from(new Set([...coreLeaveTypes, ...balances.map(b => b.type)]));
+
+  // ---------- date helper ----------
+
   function handleDateChange(field: 'startDate' | 'endDate', value: string) {
     const formatted = formatDateInput(value);
     const updated = { ...recordForm, [field]: formatted };
-    // If only start date is filled, default end date to same day and days to 1
     if (field === 'startDate' && formatted.length === 10 && !updated.endDate) {
       updated.endDate = formatted;
       updated.days = 1;
@@ -96,7 +131,8 @@ export default function LeavePage() {
     setRecordForm(updated);
   }
 
-  // Save leave record
+  // ---------- records ----------
+
   async function saveRecord() {
     const type = showRecordCustomType && recordCustomType.trim()
       ? recordCustomType.trim()
@@ -113,6 +149,8 @@ export default function LeavePage() {
     updated.sort((a, b) => b.startDate.localeCompare(a.startDate));
     setRecords(updated);
     await saveData('leave_records', updated);
+    const y = yearOf(entry.startDate);
+    if (y > 2000) setSelectedYear(y); // jump to the year of the leave you just saved
     closeRecordModal();
   }
 
@@ -126,7 +164,7 @@ export default function LeavePage() {
 
   function openEditRecord(r: LeaveRecord) {
     setEditingRecord(r);
-    const isCustom = !coreLeaveTypes.includes(r.type) && !balances.find(b => b.type === r.type && coreLeaveTypes.includes(b.type));
+    const isCustom = !allTypes.includes(r.type);
     setRecordForm({ type: r.type, startDate: r.startDate, endDate: r.endDate, days: r.days, notes: r.notes || '' });
     setShowRecordCustomType(isCustom);
     setRecordCustomType(isCustom ? r.type : '');
@@ -140,7 +178,8 @@ export default function LeavePage() {
     deleteRow('leave_records', id);
   }
 
-  // Save leave balance
+  // ---------- balances ----------
+
   async function saveBalance() {
     const type = showBalanceCustomType && balanceCustomType.trim()
       ? balanceCustomType.trim()
@@ -153,16 +192,15 @@ export default function LeavePage() {
         b.id === editingBalance.id ? { ...b, entitled: balanceForm.entitled } : b
       );
     } else {
-      // Check if type already exists
-      const exists = balances.find(b => b.type === type && b.year === currentYear);
+      const exists = balances.find(b => b.type === type && b.year === selectedYear);
       if (exists) {
         updated = balances.map(b =>
-          b.type === type && b.year === currentYear ? { ...b, entitled: balanceForm.entitled } : b
+          b.id === exists.id ? { ...b, entitled: balanceForm.entitled } : b
         );
       } else {
         updated = [...balances, {
           id: `lb-${Date.now()}`,
-          year: currentYear,
+          year: selectedYear,
           type,
           entitled: balanceForm.entitled,
           used: 0,
@@ -190,20 +228,45 @@ export default function LeavePage() {
   }
 
   async function deleteBalance(id: string) {
-    if (!confirm('Remove this leave type balance?')) return;
+    if (!confirm('Remove this leave type for this year?')) return;
     const updated = balances.filter(b => b.id !== id);
     setBalances(updated);
     deleteRow('leave_balances', id);
   }
 
+  // Create a new year's balances, copying the latest earlier year (CL starts at 0 because it carries over)
+  async function setupYear() {
+    const earlier = Array.from(new Set(balances.map(b => b.year).filter(y => y < selectedYear)))
+      .sort((a, b) => b - a);
+    const source: { type: string; entitled: number }[] = earlier.length > 0
+      ? balances.filter(b => b.year === earlier[0]).map(b => ({ type: b.type, entitled: b.entitled }))
+      : coreLeaveTypes.map(t => ({ type: t, entitled: 0 }));
+    const created: LeaveBalance[] = source.map((b, i) => ({
+      id: `lb-${Date.now()}-${i}`,
+      year: selectedYear,
+      type: b.type,
+      entitled: b.type === 'CL' ? 0 : b.entitled,
+      used: 0,
+    }));
+    const updated = [...balances, ...created];
+    setBalances(updated);
+    await saveData('leave_balances', updated);
+  }
+
+  // ---------- summary ----------
+
+  const totalEntitled = yearBalances.reduce((s, b) => s + b.entitled + carriedForward(b.type, selectedYear), 0);
+  const totalUsed = yearBalances.reduce((s, b) => s + usedIn(b.type, selectedYear), 0);
+  const totalRemaining = totalEntitled - totalUsed;
+
   return (
     <div className="p-4 md:p-8 max-w-3xl pb-24">
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between mb-4">
         <div>
           <h1 className="text-xl font-semibold text-gray-900">Leave Balance</h1>
-          <p className="text-sm text-gray-500 mt-0.5">{currentYear} · 1 Jan – 31 Dec</p>
+          <p className="text-sm text-gray-500 mt-0.5">{selectedYear} · 1 Jan – 31 Dec</p>
         </div>
         <div className="flex gap-2">
           <button
@@ -221,61 +284,73 @@ export default function LeavePage() {
         </div>
       </div>
 
+      {/* Year tabs */}
+      <div className="flex flex-wrap gap-2 mb-6">
+        {years.map(y => (
+          <button
+            key={y}
+            onClick={() => setSelectedYear(y)}
+            className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${selectedYear === y ? 'bg-gray-900 text-white border-gray-900' : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+          >
+            {y}
+          </button>
+        ))}
+      </div>
+
       {/* Summary strip */}
-      {balances.length > 0 && (() => {
-        const totalEntitled = balances.reduce((s, b) => s + b.entitled, 0);
-        const totalUsed = balances.reduce((s, b) => s + usedDays(b.type), 0);
-        const totalRemaining = totalEntitled - totalUsed;
-        return (
-          <div className="bg-gray-100 border border-gray-200 rounded-xl p-4 mb-6">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-xs text-gray-500">{currentYear} · All leave types combined</div>
-              <div className="text-xs text-gray-400">{totalEntitled > 0 ? Math.round((totalUsed / totalEntitled) * 100) : 0}% used</div>
+      {yearBalances.length > 0 && (
+        <div className="bg-gray-100 border border-gray-200 rounded-xl p-4 mb-6">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-xs text-gray-500">{selectedYear} · All leave types combined</div>
+            <div className="text-xs text-gray-400">{totalEntitled > 0 ? Math.round((totalUsed / totalEntitled) * 100) : 0}% used</div>
+          </div>
+          <div className="grid grid-cols-3 gap-3 mb-3">
+            <div className="text-center">
+              <div className="text-2xl font-semibold text-gray-900">{totalRemaining}</div>
+              <div className="text-xs text-gray-400 mt-0.5">Remaining</div>
             </div>
-            <div className="grid grid-cols-3 gap-3 mb-3">
-              <div className="text-center">
-                <div className="text-2xl font-semibold text-gray-900">{totalRemaining}</div>
-                <div className="text-xs text-gray-400 mt-0.5">Remaining</div>
-              </div>
-              <div className="text-center">
-                <div className="text-2xl font-semibold text-amber-500">{totalUsed}</div>
-                <div className="text-xs text-gray-400 mt-0.5">Used</div>
-              </div>
-              <div className="text-center">
-                <div className="text-2xl font-semibold text-gray-400">{totalEntitled}</div>
-                <div className="text-xs text-gray-400 mt-0.5">Entitled</div>
-              </div>
+            <div className="text-center">
+              <div className="text-2xl font-semibold text-amber-500">{totalUsed}</div>
+              <div className="text-xs text-gray-400 mt-0.5">Used</div>
             </div>
-            <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-blue-400 rounded-full transition-all"
-                style={{ width: `${totalEntitled > 0 ? Math.min((totalUsed / totalEntitled) * 100, 100) : 0}%` }}
-              />
+            <div className="text-center">
+              <div className="text-2xl font-semibold text-gray-400">{totalEntitled}</div>
+              <div className="text-xs text-gray-400 mt-0.5">Entitled</div>
             </div>
           </div>
-        );
-      })()}
+          <div className="h-1.5 bg-white rounded-full overflow-hidden">
+            <div
+              className="h-full bg-blue-400 rounded-full transition-all"
+              style={{ width: `${totalEntitled > 0 ? Math.min((totalUsed / totalEntitled) * 100, 100) : 0}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Balance cards */}
       <div className="space-y-3 mb-8">
-        {balances.length === 0 && (
-          <p className="text-sm text-gray-400 text-center py-6">No leave balances yet. Add one to get started.</p>
+        {yearBalances.length === 0 && (
+          <div className="bg-white border border-dashed border-gray-200 rounded-xl p-6 text-center">
+            <p className="text-sm text-gray-500 mb-3">No leave balances set up for {selectedYear} yet.</p>
+            <button onClick={setupYear} className="text-sm bg-gray-900 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors">
+              Set up {selectedYear} balances
+            </button>
+            <p className="text-xs text-gray-400 mt-3">Copies last year's entitlements. CL starts at 0 because it carries over automatically. You can edit each one afterwards.</p>
+          </div>
         )}
-        {balances.map(b => {
-          const used = usedDays(b.type);
-          const remaining = b.entitled - used;
-          const pct = b.entitled > 0 ? Math.min((used / b.entitled) * 100, 100) : 0;
+
+        {yearBalances.map(b => {
+          const used = usedIn(b.type, selectedYear);
+          const carried = carriedForward(b.type, selectedYear);
+          const total = b.entitled + carried;
+          const remaining = total - used;
+          const pct = total > 0 ? Math.min((used / total) * 100, 100) : 0;
           return (
             <div key={b.id} className="bg-white border border-gray-100 rounded-xl p-5">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <span className={`text-xs font-semibold px-2.5 py-1 rounded-md ${leaveColor(b.type)}`}>{b.type}</span>
-                  <span className="text-sm font-medium text-gray-700">
-                    {b.type === 'AL' ? 'Annual Leave' :
-                     b.type === 'BL' ? 'Birthday Leave' :
-                     b.type === 'NPL' ? 'No-paid Leave' :
-                     b.type === 'CL' ? 'Compensatory Leave' : b.type}
-                  </span>
+                  <span className="text-sm font-medium text-gray-700">{leaveFullName(b.type)}</span>
                 </div>
                 <div className="flex gap-2">
                   <button onClick={() => openEditBalance(b)} className="text-xs text-gray-400 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-50 transition-colors">Edit</button>
@@ -283,10 +358,9 @@ export default function LeavePage() {
                 </div>
               </div>
 
-              {/* Three stats */}
               <div className="grid grid-cols-3 gap-3 mb-3">
                 <div className="bg-gray-50 rounded-lg p-3 text-center">
-                  <div className="text-lg font-semibold text-gray-900">{b.entitled}</div>
+                  <div className="text-lg font-semibold text-gray-900">{total}</div>
                   <div className="text-xs text-gray-400 mt-0.5">Entitled</div>
                 </div>
                 <div className="bg-gray-50 rounded-lg p-3 text-center">
@@ -299,7 +373,12 @@ export default function LeavePage() {
                 </div>
               </div>
 
-              {/* Progress bar */}
+              {b.type === 'CL' && carried !== 0 && (
+                <div className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 mb-3">
+                  Entitled = {b.entitled} earned this year + {carried} brought forward from earlier years
+                </div>
+              )}
+
               <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all ${pct >= 100 ? 'bg-red-400' : leaveBar(b.type)}`}
@@ -315,17 +394,17 @@ export default function LeavePage() {
         })}
       </div>
 
-      {/* Leave records */}
+      {/* Leave records for the selected year */}
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-sm font-medium text-gray-500">Leave taken</h2>
-        <span className="text-xs text-gray-400">{records.length} records · {records.reduce((s, r) => s + r.days, 0)} days total</span>
+        <h2 className="text-sm font-medium text-gray-500">Leave taken in {selectedYear}</h2>
+        <span className="text-xs text-gray-400">{yearRecords.length} records · {yearRecords.reduce((s, r) => s + r.days, 0)} days</span>
       </div>
 
-      {records.length === 0 ? (
-        <p className="text-sm text-gray-400 text-center py-6">No leave taken yet.</p>
+      {yearRecords.length === 0 ? (
+        <p className="text-sm text-gray-400 text-center py-6">No leave taken in {selectedYear}.</p>
       ) : (
         <div className="bg-white border border-gray-100 rounded-xl divide-y divide-gray-50">
-          {records.map(r => (
+          {yearRecords.map(r => (
             <div key={r.id} className="flex items-start gap-3 px-4 py-3">
               <span className={`text-xs font-semibold px-2 py-0.5 rounded-md shrink-0 mt-0.5 ${leaveColor(r.type)}`}>{r.type}</span>
               <div className="flex-1 min-w-0">
@@ -352,12 +431,11 @@ export default function LeavePage() {
       {/* Add/Edit balance modal */}
       {showBalanceModal && (
         <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50">
-          <div className="bg-white rounded-t-2xl sm:rounded-2xl p-5 w-full sm:max-w-md shadow-xl max-h-[75vh] overflow-y-auto">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl p-5 w-full sm:max-w-md shadow-xl max-h-[75vh] overflow-y-auto overflow-x-hidden">
             <h2 className="text-base font-semibold text-gray-900 mb-5">
-              {editingBalance ? `Edit ${editingBalance.type} balance` : 'Add leave balance'}
+              {editingBalance ? `Edit ${editingBalance.type} balance (${editingBalance.year})` : `Add leave balance for ${selectedYear}`}
             </h2>
             <div className="space-y-4">
-              {/* Type selector — only when adding new */}
               {!editingBalance && (
                 <div>
                   <label className="block text-xs text-gray-500 mb-2">Leave type</label>
@@ -365,7 +443,7 @@ export default function LeavePage() {
                     {allTypes.map(t => (
                       <button key={t} type="button"
                         onClick={() => { setBalanceForm(f => ({ ...f, type: t })); setShowBalanceCustomType(false); setBalanceCustomType(''); }}
-                        className={`text-xs px-2.5 py-1 rounded-md border capitalize transition-colors ${balanceForm.type === t && !showBalanceCustomType ? leaveColor(t) + ' border-transparent' : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'}`}>
+                        className={`text-xs px-2.5 py-1 rounded-md border transition-colors ${balanceForm.type === t && !showBalanceCustomType ? leaveColor(t) + ' border-transparent' : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'}`}>
                         {t}
                       </button>
                     ))}
@@ -387,7 +465,11 @@ export default function LeavePage() {
               )}
 
               <div>
-                <label className="block text-xs text-gray-500 mb-1">Total days entitled this year</label>
+                <label className="block text-xs text-gray-500 mb-1">
+                  {(editingBalance?.type === 'CL' || balanceForm.type === 'CL')
+                    ? 'CL earned this year (earlier years carry over automatically)'
+                    : 'Total days entitled this year'}
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -409,7 +491,7 @@ export default function LeavePage() {
       {/* Add/Edit record modal */}
       {showRecordModal && (
         <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50">
-          <div className="bg-white rounded-t-2xl sm:rounded-2xl p-5 w-full sm:max-w-md shadow-xl max-h-[75vh] overflow-y-auto">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl p-5 w-full sm:max-w-md shadow-xl max-h-[75vh] overflow-y-auto overflow-x-hidden">
             <h2 className="text-base font-semibold text-gray-900 mb-5">
               {editingRecord ? 'Edit leave record' : 'Log leave'}
             </h2>

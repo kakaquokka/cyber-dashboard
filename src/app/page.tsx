@@ -10,6 +10,7 @@ import { CalendarEvent } from '@/lib/types';
 import { seedEvents } from '@/lib/seeds';
 import { LeaveRecord } from '@/lib/types';
 import { seedLeaveRecords } from '@/lib/seeds';
+import { loadHkHolidays } from '@/lib/holidays';
 
 function dueDateLabel(dateStr: string): string {
   if (!dateStr || dateStr.length < 10) return '';
@@ -54,12 +55,7 @@ export default function OverviewPage() {
     loadData('deliverables', seedDeliverables).then(setDeliverables);
     loadData('events', seedEvents).then(setCalEvents);
     loadData('leave_records', seedLeaveRecords).then(setLeaveRecords);
-    fetch(`https://date.nager.at/api/v3/PublicHolidays/${new Date().getFullYear()}/HK`)
-      .then(r => r.json())
-      .then((data: { date: string; localName: string; name: string }[]) => {
-        setHolidays(data.map(h => ({ date: h.date, name: h.localName || h.name })));
-      })
-      .catch(() => {});
+    loadHkHolidays().then(setHolidays);
   }, []);
 
   const activeEngagements = engagements.filter(e => e.phase !== 'closed' && e.phase !== 'partnership');

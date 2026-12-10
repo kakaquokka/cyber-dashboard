@@ -72,6 +72,30 @@ export default function EngagementsPage() {
     deleteRow('engagements', id);
   }
 
+  // Sorting: engaging first, then partnership, then closed
+  const createdAt = (e: Engagement) => Number(e.id.replace(/\D/g, '')) || 0;
+
+  const todayMidnight = new Date();
+  todayMidnight.setHours(0, 0, 0, 0);
+  const distanceFromToday = (e: Engagement) =>
+    e.deadline
+      ? Math.abs(new Date(e.deadline).getTime() - todayMidnight.getTime())
+      : Number.MAX_SAFE_INTEGER;
+
+  const engagingList = engagements
+    .filter(e => e.phase !== 'partnership' && e.phase !== 'closed')
+    .sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+
+  const partnershipList = engagements
+    .filter(e => e.phase === 'partnership')
+    .sort((a, b) => createdAt(b) - createdAt(a));
+
+  const closedList = engagements
+    .filter(e => e.phase === 'closed')
+    .sort((a, b) => createdAt(b) - createdAt(a));
+
+  const sortedEngagements = [...engagingList, ...partnershipList, ...closedList];
+
   return (
     <div className="p-4 md:p-8 max-w-5xl pb-24">
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-0 justify-between mb-8">
@@ -85,7 +109,7 @@ export default function EngagementsPage() {
       </div>
 
       <div className="space-y-3">
-        {engagements.map(eng => {
+        {sortedEngagements.map(eng => {
           const isPartnership = eng.phase === 'partnership';
           const daysLeft = eng.deadline ? differenceInDays(new Date(eng.deadline), new Date()) : null;
 

@@ -12,6 +12,7 @@ const navItems = [
   { href: '/timesheet', label: 'Timesheet' },
   { href: '/connections', label: 'Connections' },
   { href: '/cpd', label: 'CPD' },
+  { href: '/certifications', label: 'Certifications' },
 ];
 
 export default function MobileNav() {

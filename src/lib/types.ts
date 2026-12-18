@@ -59,6 +59,7 @@ export interface CpdEntry {
   date: string;
   hours: number;
   category: string;
+  certIds?: string[];   // certifications this CPD entry counts toward
 }
 
 export type MeetingMode = 'online' | 'offline';
@@ -104,4 +105,58 @@ export interface TimesheetEntry {
   engagementId: string;
   assignedHours: number;
   filledDays: number;
+}
+
+export type CertStatus = 'planned' | 'studying' | 'exam_booked' | 'active' | 'past';
+export type RenewalMethod = 'cpe' | 'exam' | 'none';
+export type FeePeriod = 'yearly' | '2years' | '3years' | 'onetime' | 'custom';
+export type PastReason = 'lapsed' | 'expired' | 'retired';
+
+// One membership-fee payment (e.g. the 2026 fee) and its claim progress
+export interface CertPayment {
+  id: string;
+  label: string;               // e.g. "2026"
+  amount: number;
+  dueDate?: string;
+  paidDate?: string;           // set when you mark it as paid
+  claimSubmittedDate?: string; // set when you submit the claim to your company
+  reimbursedDate?: string;     // set when the money comes back
+}
+
+export interface Certification {
+  id: string;
+  name: string;                // e.g. CISA
+  fullName?: string;           // e.g. Certified Information Systems Auditor
+  issuer: string;              // e.g. ISACA
+  certNumber?: string;
+  status: CertStatus;
+
+  // Planned / studying / exam booked
+  targetExamDate?: string;
+  examFee?: number;
+  examFeeClaimable?: boolean;
+
+  // Active
+  earnedDate?: string;
+  renewalMethod: RenewalMethod;
+  cycleYears?: number;
+  cycleStart?: string;
+  cycleEnd?: string;
+  cpeRequired?: number;        // hours needed per cycle
+  cpeMinPerYear?: number;      // optional yearly minimum
+
+  // Membership fee
+  feeAmount?: number;
+  feePeriod?: FeePeriod;
+  feeCustomMonths?: number;
+  feeClaimable?: boolean;
+  nextFeeDue?: string;
+  payments: CertPayment[];
+
+  // Past
+  pastReason?: PastReason;
+  pastDate?: string;
+
+  notes?: string;
+  link?: string;
 }

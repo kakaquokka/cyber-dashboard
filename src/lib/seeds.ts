@@ -1,5 +1,6 @@
 import { Engagement, Connection, Task, Deliverable, CpdEntry } from './types';
 import { CalendarEvent } from './types';
+import { Certification } from './types';
 
 export const seedEngagements: Engagement[] = [
   { id: 'eng-1', clientName: 'Bank A', engagementName: 'IT Audit 2025', phase: 'assessment', progress: 75, deadline: '2025-06-20', frameworks: ['ISO 27001', 'MAS TRM'], notes: 'Focus on access control and privileged accounts.' },
@@ -81,3 +82,5 @@ export const seedLeaveRecords: LeaveRecord[] = [];
 import { TimesheetEntry } from './types';
 
 export const seedTimesheets: TimesheetEntry[] = [];
+
+export const seedCertifications: Certification[] = [];

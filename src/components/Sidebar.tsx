@@ -14,6 +14,7 @@ const navItems = [
   { href: '/timesheet', label: 'Timesheet', icon: '◧' },
   { href: '/connections', label: 'Connections', icon: '◎' },
   { href: '/cpd', label: 'CPD log', icon: '◇' },
+  { href: '/certifications', label: 'Certifications', icon: '◆' },
 ];
 
 export default function Sidebar() {

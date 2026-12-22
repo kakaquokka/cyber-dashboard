@@ -112,13 +112,15 @@ export type RenewalMethod = 'cpe' | 'exam' | 'none';
 export type FeePeriod = 'yearly' | '2years' | '3years' | 'onetime' | 'custom';
 export type PastReason = 'lapsed' | 'expired' | 'retired';
 
-// One membership-fee payment (e.g. the 2026 fee) and its claim progress
 export interface CertPayment {
   id: string;
-  label: string;               // e.g. "2026"
+  label: string;               // e.g. "2026" or "Exam"
   amount: number;
+  currency?: string;           // e.g. "HKD", "USD". Missing = HKD  
+  kind?: 'membership' | 'exam'; // missing = membership
   dueDate?: string;
-  paidDate?: string;           // set when you mark it as paid
+  paidDate?: string;           // date paid (for an exam fee: the exam date or payment date)
+  claimOpensOn?: string;       // optional override; default is 1 year after paidDate
   claimSubmittedDate?: string; // set when you submit the claim to your company
   reimbursedDate?: string;     // set when the money comes back
 }
@@ -134,6 +136,7 @@ export interface Certification {
   // Planned / studying / exam booked
   targetExamDate?: string;
   examFee?: number;
+  examFeeCurrency?: string;
   examFeeClaimable?: boolean;
 
   // Active
@@ -147,6 +150,7 @@ export interface Certification {
 
   // Membership fee
   feeAmount?: number;
+  feeCurrency?: string;
   feePeriod?: FeePeriod;
   feeCustomMonths?: number;
   feeClaimable?: boolean;

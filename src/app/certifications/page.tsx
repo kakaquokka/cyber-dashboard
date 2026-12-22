@@ -9,17 +9,21 @@ import { format, parseISO, addYears, addMonths, addDays, differenceInCalendarDay
 type Tab = 'active' | 'planned' | 'past';
 type TextKey = 'name' | 'fullName' | 'issuer' | 'certNumber' | 'notes' | 'link';
 type DateKey = 'targetExamDate' | 'earnedDate' | 'cycleStart' | 'cycleEnd' | 'nextFeeDue' | 'pastDate';
-type NumKey = 'examFee' | 'cpeRequired' | 'cpeMinPerYear' | 'feeAmount' | 'feeCustomMonths';
+type NumKey = 'cpeRequired' | 'cpeMinPerYear' | 'feeCustomMonths';
 type PayStatus = 'unpaid' | 'paid' | 'waiting' | 'ready' | 'submitted' | 'reimbursed';
+type PayKind = 'membership' | 'exam';
 type PayAction = { certId: string; kind: 'pay' | 'submit' | 'reimburse'; payId?: string };
 type PayForm = {
+  kind: PayKind;
   label: string;
   amount?: number;
+  currency: string;
   paidDate: string;
+  claimOpensOn: string;
   claimSubmittedDate: string;
   reimbursedDate: string;
 };
-type PayDateKey = 'paidDate' | 'claimSubmittedDate' | 'reimbursedDate';
+type PayDateKey = 'paidDate' | 'claimOpensOn' | 'claimSubmittedDate' | 'reimbursedDate';
 
 const inputCls = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200';
 const smallInputCls = 'w-36 border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200';
@@ -29,6 +33,8 @@ const dangerCls = 'bg-red-100 text-red-800';
 const neutralCls = 'bg-gray-100 text-gray-600';
 const accentCls = 'bg-blue-100 text-blue-800';
 const miniBtnCls = 'text-xs border border-gray-200 text-gray-600 px-2.5 py-1 rounded-md hover:bg-gray-50 transition-colors';
+
+const COMMON_CURRENCIES = ['HKD', 'USD', 'CNY', 'EUR', 'GBP', 'SGD', 'JPY', 'AUD', 'CAD'];
 
 const planStatusLabels: Record<string, string> = {
   planned: 'Planned', studying: 'Studying', exam_booked: 'Exam booked',
@@ -64,8 +70,9 @@ function fmt(s?: string): string {
   return validDate(s) ? format(parseISO(s as string), 'd MMM yyyy') : '';
 }
 
-function money(n?: number): string {
-  return `HK$ ${(n || 0).toLocaleString('en-US')}`;
+// Amounts always show with their currency code, e.g. "HKD 760" or "USD 450"
+function money(n?: number, currency?: string): string {
+  return `${currency || 'HKD'} ${(n || 0).toLocaleString('en-US')}`;
 }
 
 function periodText(c: Certification): string {
@@ -126,10 +133,17 @@ function advanceDue(c: Certification): string {
   }
 }
 
-// ---------- claim helpers (company reimburses one year after you pay) ----------
+// ---------- claim helpers ----------
 
-function claimOpens(paidDate: string): string {
-  return iso(addYears(parseISO(paidDate), 1));
+// The day a claim can be made: your own date if you set one, otherwise 1 year after paying
+function claimOpens(p: CertPayment): string {
+  if (validDate(p.claimOpensOn)) return p.claimOpensOn as string;
+  return iso(addYears(parseISO(p.paidDate as string), 1));
+}
+
+// Exam fees and membership fees each have their own "claimable from company" setting
+function isClaimable(c: Certification, p: CertPayment): boolean {
+  return p.kind === 'exam' ? c.examFeeClaimable !== false : !!c.feeClaimable;
 }
 
 function payStatus(p: CertPayment, claimable: boolean): PayStatus {
@@ -137,7 +151,7 @@ function payStatus(p: CertPayment, claimable: boolean): PayStatus {
   if (!claimable) return 'paid';
   if (validDate(p.reimbursedDate)) return 'reimbursed';
   if (validDate(p.claimSubmittedDate)) return 'submitted';
-  return isoToday() >= claimOpens(p.paidDate as string) ? 'ready' : 'waiting';
+  return isoToday() >= claimOpens(p) ? 'ready' : 'waiting';
 }
 
 function payBadge(p: CertPayment, st: PayStatus): { text: string; cls: string } {
@@ -145,7 +159,7 @@ function payBadge(p: CertPayment, st: PayStatus): { text: string; cls: string } 
     case 'unpaid': return { text: 'Unpaid', cls: dangerCls };
     case 'paid': return { text: 'Paid', cls: okCls };
     case 'waiting': {
-      const d = differenceInCalendarDays(parseISO(claimOpens(p.paidDate as string)), new Date());
+      const d = differenceInCalendarDays(parseISO(claimOpens(p)), new Date());
       return { text: `Waiting · ${d} day${d !== 1 ? 's' : ''}`, cls: neutralCls };
     }
     case 'ready': return { text: 'Ready to claim', cls: warnCls };
@@ -155,7 +169,7 @@ function payBadge(p: CertPayment, st: PayStatus): { text: string; cls: string } 
 }
 
 function payDetail(p: CertPayment, st: PayStatus): string {
-  if (st === 'waiting' || st === 'ready') return `Claim opens ${fmt(claimOpens(p.paidDate as string))}`;
+  if (st === 'waiting' || st === 'ready') return `Claim opens ${fmt(claimOpens(p))}`;
   if (st === 'submitted') return `Claim submitted ${fmt(p.claimSubmittedDate)}`;
   if (st === 'reimbursed') {
     return validDate(p.claimSubmittedDate)
@@ -165,26 +179,38 @@ function payDetail(p: CertPayment, st: PayStatus): string {
   return '';
 }
 
-// Total of payments that can be claimed right now
-function readyAmount(c: Certification): number {
-  if (!c.feeClaimable) return 0;
-  return (c.payments || [])
-    .filter(p => payStatus(p, true) === 'ready')
-    .reduce((s, p) => s + p.amount, 0);
+// Amounts that can be claimed right now, kept separate for each currency
+function readyTotals(c: Certification): Record<string, number> {
+  const totals: Record<string, number> = {};
+  (c.payments || []).forEach(p => {
+    if (payStatus(p, isClaimable(c, p)) === 'ready') {
+      const cur = p.currency || 'HKD';
+      totals[cur] = (totals[cur] || 0) + p.amount;
+    }
+  });
+  return totals;
+}
+
+// e.g. "HKD 1,050 + USD 200" (empty text when nothing is ready)
+function readyText(c: Certification): string {
+  return Object.entries(readyTotals(c))
+    .map(([cur, amt]) => money(amt, cur))
+    .join(' + ');
 }
 
 const emptyForm: Omit<Certification, 'id'> = {
   name: '', fullName: '', issuer: '', certNumber: '', status: 'planned',
-  targetExamDate: '', examFee: undefined, examFeeClaimable: true,
+  targetExamDate: '', examFee: undefined, examFeeCurrency: 'HKD', examFeeClaimable: true,
   earnedDate: '', renewalMethod: 'cpe', cycleYears: 3, cycleStart: '', cycleEnd: '',
   cpeRequired: undefined, cpeMinPerYear: undefined,
-  feeAmount: undefined, feePeriod: 'yearly', feeCustomMonths: undefined,
+  feeAmount: undefined, feeCurrency: 'HKD', feePeriod: 'yearly', feeCustomMonths: undefined,
   feeClaimable: true, nextFeeDue: '',
   payments: [], pastReason: 'lapsed', pastDate: '', notes: '', link: '',
 };
 
 const emptyPayForm: PayForm = {
-  label: '', amount: undefined, paidDate: '', claimSubmittedDate: '', reimbursedDate: '',
+  kind: 'membership', label: '', amount: undefined, currency: 'HKD',
+  paidDate: '', claimOpensOn: '', claimSubmittedDate: '', reimbursedDate: '',
 };
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -192,6 +218,32 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
     <div>
       <div className="text-xs text-gray-400 mb-0.5">{label}</div>
       <div className="text-sm text-gray-800">{children}</div>
+    </div>
+  );
+}
+
+// Currency dropdown: common currencies, or "Other…" to type any code
+function CurrencyPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const common = COMMON_CURRENCIES.includes(value);
+  return (
+    <div className="flex gap-2 shrink-0">
+      <select
+        className="w-24 border border-gray-200 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200"
+        value={common ? value : 'OTHER'}
+        onChange={e => onChange(e.target.value === 'OTHER' ? '' : e.target.value)}
+      >
+        {COMMON_CURRENCIES.map(cur => <option key={cur} value={cur}>{cur}</option>)}
+        <option value="OTHER">Other…</option>
+      </select>
+      {!common && (
+        <input
+          className="w-20 border border-gray-200 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200"
+          placeholder="e.g. KRW"
+          maxLength={5}
+          value={value}
+          onChange={e => onChange(e.target.value.toUpperCase())}
+        />
+      )}
     </div>
   );
 }
@@ -281,7 +333,12 @@ export default function CertificationsPage() {
       }
     }
 
-    const cleaned = { ...form, payments: form.payments || [] };
+    const cleaned = {
+      ...form,
+      payments: form.payments || [],
+      feeCurrency: (form.feeCurrency || '').trim().toUpperCase() || 'HKD',
+      examFeeCurrency: (form.examFeeCurrency || '').trim().toUpperCase() || 'HKD',
+    };
     let updated: Certification[];
     if (editing) {
       updated = certs.map(c => c.id === editing.id ? { ...c, ...cleaned } : c);
@@ -330,8 +387,10 @@ export default function CertificationsPage() {
         const due = c.nextFeeDue || date;
         const newPay: CertPayment = {
           id: `pay-${Date.now()}`,
+          kind: 'membership',
           label: String(parseISO(due).getFullYear()),
           amount: c.feeAmount || 0,
+          currency: c.feeCurrency || 'HKD',
           dueDate: c.nextFeeDue || undefined,
           paidDate: date,
         };
@@ -372,18 +431,30 @@ export default function CertificationsPage() {
     }));
   }
 
-  function openPayModal(certId: string, p?: CertPayment) {
+  function openPayModal(certId: string, p?: CertPayment, kind: PayKind = 'membership') {
     const c = certs.find(x => x.id === certId);
     setPayModal({ certId, payId: p?.id });
-    setPayForm(p
-      ? {
-          label: p.label,
-          amount: p.amount,
-          paidDate: p.paidDate || '',
-          claimSubmittedDate: p.claimSubmittedDate || '',
-          reimbursedDate: p.reimbursedDate || '',
-        }
-      : { ...emptyPayForm, label: String(new Date().getFullYear()), amount: c?.feeAmount });
+    if (p) {
+      setPayForm({
+        kind: p.kind || 'membership',
+        label: p.label,
+        amount: p.amount,
+        currency: p.currency || 'HKD',
+        paidDate: p.paidDate || '',
+        claimOpensOn: p.claimOpensOn || '',
+        claimSubmittedDate: p.claimSubmittedDate || '',
+        reimbursedDate: p.reimbursedDate || '',
+      });
+    } else {
+      setPayForm({
+        ...emptyPayForm,
+        kind,
+        label: kind === 'exam' ? 'Exam' : String(new Date().getFullYear()),
+        amount: kind === 'exam' ? c?.examFee : c?.feeAmount,
+        currency: (kind === 'exam' ? c?.examFeeCurrency : c?.feeCurrency) || 'HKD',
+        paidDate: kind === 'exam' && validDate(c?.earnedDate) ? (c?.earnedDate as string) : '',
+      });
+    }
     setPayError('');
   }
 
@@ -395,7 +466,11 @@ export default function CertificationsPage() {
       return;
     }
     if (!validDate(payForm.paidDate)) {
-      setPayError('Please enter the date you paid (YYYY-MM-DD).');
+      setPayError('Please enter the date (YYYY-MM-DD).');
+      return;
+    }
+    if (payForm.claimOpensOn && !validDate(payForm.claimOpensOn)) {
+      setPayError('Please check the "claim opens on" date.');
       return;
     }
     if (payForm.claimSubmittedDate && !validDate(payForm.claimSubmittedDate)) {
@@ -407,12 +482,16 @@ export default function CertificationsPage() {
       return;
     }
     const amount = payForm.amount;
+    const currency = payForm.currency.trim().toUpperCase() || 'HKD';
     await updateCert(pm.certId, c => {
       const rec: CertPayment = {
         id: pm.payId || `pay-${Date.now()}`,
+        kind: payForm.kind,
         label: payForm.label.trim(),
         amount,
+        currency,
         paidDate: payForm.paidDate,
+        claimOpensOn: payForm.claimOpensOn || undefined,
         claimSubmittedDate: payForm.claimSubmittedDate || undefined,
         reimbursedDate: payForm.reimbursedDate || undefined,
       };
@@ -478,6 +557,35 @@ export default function CertificationsPage() {
           value={form[key] ?? ''}
           onChange={e => setForm(f => ({ ...f, [key]: numOrUndef(e.target.value) }))}
         />
+      </div>
+    );
+  }
+
+  // Amount box with a currency dropdown beside it
+  function renderAmount(
+    label: string,
+    amountKey: 'examFee' | 'feeAmount',
+    currencyKey: 'examFeeCurrency' | 'feeCurrency',
+    placeholder: string,
+  ) {
+    return (
+      <div key={amountKey}>
+        <label className="block text-xs text-gray-500 mb-1">{label}<span className="text-gray-300"> (optional)</span></label>
+        <div className="flex gap-2">
+          <input
+            type="number"
+            min={0}
+            step={1}
+            className={`${inputCls} min-w-0 flex-1`}
+            placeholder={placeholder}
+            value={form[amountKey] ?? ''}
+            onChange={e => setForm(f => ({ ...f, [amountKey]: numOrUndef(e.target.value) }))}
+          />
+          <CurrencyPicker
+            value={form[currencyKey] ?? 'HKD'}
+            onChange={v => setForm(f => ({ ...f, [currencyKey]: v }))}
+          />
+        </div>
       </div>
     );
   }
@@ -567,7 +675,7 @@ export default function CertificationsPage() {
     }
 
     const fee = dueBadge(c.nextFeeDue);
-    const ready = readyAmount(c);
+    const ready = readyText(c);
 
     return (
       <button
@@ -645,17 +753,17 @@ export default function CertificationsPage() {
           </>
         )}
 
-        {(c.feeAmount || ready > 0) ? (
+        {(c.feeAmount || ready) ? (
           <div className="flex items-center justify-between gap-2 border-t border-gray-100 mt-3 pt-3 text-xs">
             <span className="text-gray-400">
               {c.feeAmount
-                ? `Membership fee · ${money(c.feeAmount)} · ${periodText(c)}${validDate(c.nextFeeDue) ? ` · due ${fmt(c.nextFeeDue)}` : ''}`
-                : 'Membership fee'}
+                ? `Membership fee · ${money(c.feeAmount, c.feeCurrency)} · ${periodText(c)}${validDate(c.nextFeeDue) ? ` · due ${fmt(c.nextFeeDue)}` : ''}`
+                : 'Fees'}
             </span>
             <span className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-              {ready > 0 && (
-                <span className={`px-2 py-0.5 rounded-md font-medium ${warnCls}`}>{money(ready)} ready to claim</span>
-              )}
+              {ready ? (
+                <span className={`px-2 py-0.5 rounded-md font-medium ${warnCls}`}>{ready} ready to claim</span>
+              ) : null}
               {fee && c.feeAmount ? (
                 <span className={`px-2 py-0.5 rounded-md font-medium ${fee.cls}`}>{fee.text}</span>
               ) : null}
@@ -688,7 +796,7 @@ export default function CertificationsPage() {
         {c.examFee ? (
           <div className="flex justify-between text-xs">
             <span className="text-gray-400">Exam fee{c.examFeeClaimable ? ' · claimable from company' : ''}</span>
-            <span className="text-gray-700">{money(c.examFee)}</span>
+            <span className="text-gray-700">{money(c.examFee, c.examFeeCurrency)}</span>
           </div>
         ) : null}
       </button>
@@ -700,7 +808,7 @@ export default function CertificationsPage() {
       validDate(c.earnedDate) ? `Earned ${fmt(c.earnedDate)}` : '',
       validDate(c.pastDate) ? `${(pastLabels[c.pastReason || 'lapsed'] || '').toLowerCase()} ${fmt(c.pastDate)}` : '',
     ].filter(Boolean);
-    const ready = readyAmount(c);
+    const ready = readyText(c);
     return (
       <button
         key={c.id}
@@ -711,9 +819,9 @@ export default function CertificationsPage() {
           <span className="text-base font-semibold text-gray-900">{c.name}</span>
           <span className="text-xs text-gray-400">{c.issuer}</span>
           <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${neutralCls}`}>{pastLabels[c.pastReason || 'lapsed']}</span>
-          {ready > 0 && (
-            <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${warnCls}`}>{money(ready)} ready to claim</span>
-          )}
+          {ready ? (
+            <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${warnCls}`}>{ready} ready to claim</span>
+          ) : null}
           <span className="text-gray-300 text-sm ml-auto">›</span>
         </div>
         {bits.length > 0 && <div className="text-xs text-gray-400">{bits.join(' · ')}</div>}
@@ -773,11 +881,11 @@ export default function CertificationsPage() {
         const isPlanned = ['planned', 'studying', 'exam_booked'].includes(c.status);
         const payments = [...(c.payments || [])].sort((a, b) =>
           (b.paidDate || '').localeCompare(a.paidDate || '') || b.label.localeCompare(a.label));
-        const showFee = (c.status === 'active' && !!c.feeAmount) || payments.length > 0;
+        const examHint = c.status === 'active' && !!c.examFee && !payments.some(p => p.kind === 'exam');
+        const showFee = (c.status === 'active' && !!c.feeAmount) || payments.length > 0 || examHint;
         const upcoming = c.status === 'active' && !!c.feeAmount && validDate(c.nextFeeDue);
         const upcomingBadge = dueBadge(c.nextFeeDue);
-        const ready = readyAmount(c);
-        const claimable = !!c.feeClaimable;
+        const ready = readyText(c);
 
         return (
           <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50" onClick={() => setSelectedId(null)}>
@@ -805,7 +913,7 @@ export default function CertificationsPage() {
                 {isPlanned && (
                   <>
                     <DetailRow label="Target exam">{validDate(c.targetExamDate) ? fmt(c.targetExamDate) : 'Not set'}</DetailRow>
-                    {c.examFee ? <DetailRow label="Exam fee">{money(c.examFee)}{c.examFeeClaimable ? ' · claimable' : ''}</DetailRow> : null}
+                    {c.examFee ? <DetailRow label="Exam fee">{money(c.examFee, c.examFeeCurrency)}{c.examFeeClaimable ? ' · claimable' : ''}</DetailRow> : null}
                   </>
                 )}
 
@@ -828,32 +936,40 @@ export default function CertificationsPage() {
                 )}
               </div>
 
-              {/* Membership fee + payments */}
+              {/* Fees + payments (membership and exam) */}
               {showFee && (
                 <div className="mt-5 pt-4 border-t border-gray-100">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="text-xs font-medium text-gray-500">Membership fee</div>
+                    <div className="text-xs font-medium text-gray-500">Fees and claims</div>
                     <button onClick={() => openPayModal(c.id)} className="text-xs text-gray-500 hover:text-gray-800 px-2 py-1 rounded hover:bg-gray-50 transition-colors">
                       + Add payment record
                     </button>
                   </div>
                   {c.feeAmount ? (
                     <div className="text-xs text-gray-400 mb-1">
-                      {money(c.feeAmount)} · {periodText(c)}{claimable ? ' · claimable from company' : ' · not claimable'}
+                      Membership fee {money(c.feeAmount, c.feeCurrency)} · {periodText(c)}{c.feeClaimable ? ' · claimable from company' : ' · not claimable'}
                     </div>
                   ) : null}
-                  {ready > 0 && (
+                  {ready ? (
                     <div className="mb-1">
-                      <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${warnCls}`}>{money(ready)} ready to claim</span>
+                      <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${warnCls}`}>{ready} ready to claim</span>
+                    </div>
+                  ) : null}
+
+                  {/* Exam fee not recorded yet */}
+                  {examHint && (
+                    <div className="py-2.5 mt-2 border-t border-gray-100 flex items-center gap-3">
+                      <span className="flex-1 text-sm text-gray-600">Exam fee {money(c.examFee, c.examFeeCurrency)} not recorded yet</span>
+                      <button onClick={() => openPayModal(c.id, undefined, 'exam')} className={miniBtnCls}>Record exam fee</button>
                     </div>
                   )}
 
-                  {/* Upcoming fee */}
+                  {/* Upcoming membership fee */}
                   {upcoming && (
                     <div className="py-2.5 mt-2 border-t border-gray-100">
                       <div className="flex items-center gap-3">
                         <span className="w-12 text-sm font-medium text-gray-800 shrink-0">{parseISO(c.nextFeeDue as string).getFullYear()}</span>
-                        <span className="flex-1 text-sm text-gray-700">Due {fmt(c.nextFeeDue)}</span>
+                        <span className="flex-1 text-sm text-gray-700">Membership fee due {fmt(c.nextFeeDue)}</span>
                         {upcomingBadge && (
                           <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${upcomingBadge.cls}`}>{upcomingBadge.text}</span>
                         )}
@@ -869,11 +985,11 @@ export default function CertificationsPage() {
                   )}
 
                   {/* Payment history */}
-                  {payments.length === 0 && !upcoming && (
+                  {payments.length === 0 && !upcoming && !examHint && (
                     <p className="text-xs text-gray-400 py-2">No payments recorded yet.</p>
                   )}
                   {payments.map(p => {
-                    const st = payStatus(p, claimable);
+                    const st = payStatus(p, isClaimable(c, p));
                     const badge = payBadge(p, st);
                     const detail = payDetail(p, st);
                     const acting = !!action && action.certId === c.id && action.payId === p.id;
@@ -882,7 +998,7 @@ export default function CertificationsPage() {
                         <div className="flex items-start gap-3">
                           <span className="w-12 text-sm font-medium text-gray-800 shrink-0">{p.label}</span>
                           <div className="flex-1 min-w-0 text-sm text-gray-700">
-                            {money(p.amount)} · paid {fmt(p.paidDate)}
+                            {p.kind === 'exam' ? 'Exam fee' : 'Membership fee'} · {money(p.amount, p.currency)} · paid {fmt(p.paidDate)}
                             {detail && <div className="text-xs text-gray-400 mt-0.5">{detail}</div>}
                           </div>
                           <span className={`text-xs font-medium px-2 py-0.5 rounded-md whitespace-nowrap ${badge.cls}`}>{badge.text}</span>
@@ -944,7 +1060,25 @@ export default function CertificationsPage() {
             <p className="text-xs text-gray-400 mb-5">Use this for fees you have already paid. Claim dates are optional.</p>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs text-gray-500 mb-1">Label (e.g. the year)</label>
+                <label className="block text-xs text-gray-500 mb-2">Type of fee</label>
+                <div className="flex gap-2">
+                  {([['membership', 'Membership fee'], ['exam', 'Exam fee']] as [PayKind, string][]).map(([k, label]) => (
+                    <button key={k} type="button"
+                      onClick={() => setPayForm(f => ({
+                        ...f,
+                        kind: k,
+                        label: (f.label === '' || f.label === 'Exam' || f.label === String(new Date().getFullYear()))
+                          ? (k === 'exam' ? 'Exam' : String(new Date().getFullYear()))
+                          : f.label,
+                      }))}
+                      className={`flex-1 text-sm py-2 rounded-lg border transition-colors ${payForm.kind === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Label (e.g. the year, or Exam)</label>
                 <input
                   className={inputCls}
                   placeholder="e.g. 2026"
@@ -953,17 +1087,24 @@ export default function CertificationsPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-gray-500 mb-1">Amount (HK$)</label>
-                <input
-                  type="number"
-                  min={0}
-                  className={inputCls}
-                  placeholder="e.g. 760"
-                  value={payForm.amount ?? ''}
-                  onChange={e => setPayForm(f => ({ ...f, amount: numOrUndef(e.target.value) }))}
-                />
+                <label className="block text-xs text-gray-500 mb-1">Amount</label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    className={`${inputCls} min-w-0 flex-1`}
+                    placeholder="e.g. 760"
+                    value={payForm.amount ?? ''}
+                    onChange={e => setPayForm(f => ({ ...f, amount: numOrUndef(e.target.value) }))}
+                  />
+                  <CurrencyPicker
+                    value={payForm.currency}
+                    onChange={v => setPayForm(f => ({ ...f, currency: v }))}
+                  />
+                </div>
               </div>
-              {renderPayDate('Date paid', 'paidDate', false)}
+              {renderPayDate(payForm.kind === 'exam' ? 'Exam date (or date paid)' : 'Date paid', 'paidDate', false)}
+              {renderPayDate('Claim opens on (blank = 1 year after the date above)', 'claimOpensOn', true)}
               {renderPayDate('Claim submitted on', 'claimSubmittedDate', true)}
               {renderPayDate('Money received on', 'reimbursedDate', true)}
             </div>
@@ -1009,7 +1150,7 @@ export default function CertificationsPage() {
               {['planned', 'studying', 'exam_booked'].includes(form.status) && (
                 <div className="space-y-4 bg-gray-50 border border-gray-100 rounded-lg p-3">
                   {renderDate('Target exam date', 'targetExamDate')}
-                  {renderNum('Exam fee (HK$)', 'examFee', 'e.g. 4500')}
+                  {renderAmount('Exam fee', 'examFee', 'examFeeCurrency', 'e.g. 4500')}
                   {renderYesNo('Claimable from company?', 'examFeeClaimable')}
                 </div>
               )}
@@ -1071,7 +1212,7 @@ export default function CertificationsPage() {
                   {/* Membership fee */}
                   <div className="space-y-4 bg-gray-50 border border-gray-100 rounded-lg p-3">
                     <div className="text-xs font-medium text-gray-500">Membership fee <span className="text-gray-300">(leave blank if none)</span></div>
-                    {renderNum('Fee amount (HK$)', 'feeAmount', 'e.g. 760')}
+                    {renderAmount('Fee amount', 'feeAmount', 'feeCurrency', 'e.g. 760')}
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">How often is it paid?</label>
                       <select
@@ -1089,6 +1230,14 @@ export default function CertificationsPage() {
                     {form.feePeriod === 'custom' && renderNum('Every how many months?', 'feeCustomMonths', 'e.g. 18', false)}
                     {renderDate('Next fee due date', 'nextFeeDue')}
                     {renderYesNo('Claimable from company?', 'feeClaimable')}
+                  </div>
+
+                  {/* Exam fee */}
+                  <div className="space-y-4 bg-gray-50 border border-gray-100 rounded-lg p-3">
+                    <div className="text-xs font-medium text-gray-500">Exam fee <span className="text-gray-300">(optional)</span></div>
+                    {renderAmount('Exam fee you paid', 'examFee', 'examFeeCurrency', 'e.g. 4500')}
+                    {renderYesNo('Claimable from company?', 'examFeeClaimable')}
+                    <p className="text-xs text-gray-400">After saving, open the certification and press &quot;Record exam fee&quot; to log when you paid it and track the claim.</p>
                   </div>
                 </>
               )}
